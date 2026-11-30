@@ -1804,7 +1804,7 @@ async function _syncCloud(){
         mergedTeas = (teas||[]).slice();
         (row.value||[]).forEach(t=>{
           const k=(t.name||'').trim();
-          if(k && !mergedTeas.some(x=>(x.name||'').trim()===k)){
+          if(k && !isTeaDeleted(t) && !mergedTeas.some(x=>(x.name||'').trim()===k)){
             mergedTeas.push(t);  // 云端有、内存没有 → 补进来（账本刚同步的茶）
           }
         });
@@ -2772,6 +2772,12 @@ function openEditTea(id){ const t=teas.find(x=>x.id===id); if(!t) return;
   $('#modal').innerHTML=teaForm(t,false); $('#mask').classList.add('on'); }
 function saveTea(id,isNew){
   const get=v=>$('#'+v).value.trim();
+  /* 重新添加同名茶：清除墓碑，允许再次加入 */
+  try{const nm=get('f_name').trim();if(nm){
+    const arr=JSON.parse(localStorage.getItem(DEL_TEAS_KEY)||'[]');
+    const filtered=arr.filter(x=>(x.name||'').trim()!==nm&&x.id!==id);
+    if(filtered.length!==arr.length)localStorage.setItem(DEL_TEAS_KEY,JSON.stringify(filtered));
+  }}catch(e){}
   const cur = (isNew==='true')? null : teas.find(x=>x.id===id);
   const totalG = totalBuyGrams(curBuys);
   const w = totalG>0 ? totalG : (cur? (+cur.weight||0) : 0);  // 入库总量=批次克数和；无批次则沿用原值
@@ -2791,7 +2797,28 @@ function saveTea(id,isNew){
   if(isNew==='true'){ teas.push(obj); } else { const i=teas.findIndex(x=>x.id===id); if(i>=0) teas[i]=obj; }
   save(); closeMask(); render();
 }
-function delTea(id){ askConfirm('确定删除这款茶？', ()=>{ teas=teas.filter(x=>x.id!==id); save(); closeMask(); render(); }, '删除'); }
+function delTea(id){ askConfirm('确定删除这款茶？', ()=>{
+  const t=teas.find(x=>x.id===id);
+  markTeaDeleted(t);           // 记墓碑：防止云端/账本把它补回来
+  teas=teas.filter(x=>x.id!==id); save(); closeMask(); render();
+}, '删除'); }
+/* 删除墓碑：按 id + name 双标记，避免双向合并把删掉的茶补回 */
+const DEL_TEAS_KEY='tea_deleted_ids';
+function markTeaDeleted(t){
+  if(!t)return;
+  try{
+    let arr=[];try{arr=JSON.parse(localStorage.getItem(DEL_TEAS_KEY)||'[]');}catch(e){}
+    arr.push({id:t.id,name:(t.name||'').trim(),ts:Date.now()});
+    if(arr.length>100)arr=arr.slice(-100);
+    localStorage.setItem(DEL_TEAS_KEY,JSON.stringify(arr));
+  }catch(e){}
+}
+function isTeaDeleted(t){
+  try{
+    const arr=JSON.parse(localStorage.getItem(DEL_TEAS_KEY)||'[]');
+    return arr.some(x=>(x.id&&t.id&&x.id===t.id)||(x.name&&(t.name||'').trim()===x.name));
+  }catch(e){return false;}
+}
 
 /* —— 茶样：筛选 / 批量选择 / 批量删除 —— */
 /* —— 加心：收藏 / 单独查看 —— */
@@ -3414,9 +3441,9 @@ const _hadUrlData = /[?&]d=/.test(location.search||'');
     if(Array.isArray(m.teas)){
       const cloudTeas = m.teas;
       const localTeas = (teas||[]).slice();
-      const merged = cloudTeas.slice();
+      const merged = cloudTeas.filter(t=>!isTeaDeleted(t));
       const names = new Set(merged.map(t=>(t.name||'').trim()));
-      localTeas.forEach(t=>{ const k=(t.name||'').trim(); if(k&&!names.has(k)){merged.push(t);names.add(k);} });
+      localTeas.forEach(t=>{ const k=(t.name||'').trim(); if(k&&!names.has(k)&&!isTeaDeleted(t)){merged.push(t);names.add(k);} });
       teas = merged;
       if(merged.length!==cloudTeas.length){ _syncCloud(); /* 有补回 → 推回云端 */ }
     }
