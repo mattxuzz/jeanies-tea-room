@@ -1812,10 +1812,12 @@ async function _syncCloud(){
         teas = mergedTeas;
       }
     }
+    let delArr=[];try{delArr=JSON.parse(localStorage.getItem(DEL_TEAS_KEY)||'[]');}catch(e){}
     await _SUPA.from('store').upsert([
       { user_id:session.user.id, key:'teas',    value:mergedTeas },
       { user_id:session.user.id, key:'wares',   value:wares   },
       { user_id:session.user.id, key:'records', value:records },
+      { user_id:session.user.id, key:'tea_deleted', value:delArr },
     ], { onConflict:'user_id,key' });
   }catch(e){}
 }
@@ -2811,6 +2813,17 @@ function markTeaDeleted(t){
     arr.push({id:t.id,name:(t.name||'').trim(),ts:Date.now()});
     if(arr.length>100)arr=arr.slice(-100);
     localStorage.setItem(DEL_TEAS_KEY,JSON.stringify(arr));
+    pushDeletedToCloud(arr);
+  }catch(e){}
+}
+/* 墓碑同步到云端（跨设备/清缓存也有效） */
+async function pushDeletedToCloud(arr){
+  try{
+    const {data:{session}}=await _SUPA.auth.getSession();
+    if(!session)return;
+    await _SUPA.from('store').upsert([
+      {user_id:session.user.id,key:'tea_deleted',value:arr}
+    ],{onConflict:'user_id,key'});
   }catch(e){}
 }
 function isTeaDeleted(t){
@@ -3437,6 +3450,15 @@ const _hadUrlData = /[?&]d=/.test(location.search||'');
   const { data } = await _SUPA.from('store').select('key,value').eq('user_id',session.user.id);
   if(data?.length){
     const m = Object.fromEntries(data.map(r=>[r.key,r.value]));
+    /* 拉取云端墓碑合并到本地（跨设备删除也生效） */
+    if(Array.isArray(m.tea_deleted)){
+      try{
+        const local=JSON.parse(localStorage.getItem(DEL_TEAS_KEY)||'[]');
+        const ids=new Set(local.map(x=>x.name||x.id));
+        m.tea_deleted.forEach(x=>{const k=x.name||x.id;if(k&&!ids.has(k)){local.push(x);ids.add(k);}});
+        localStorage.setItem(DEL_TEAS_KEY,JSON.stringify(local.slice(-100)));
+      }catch(e){}
+    }
     /* 茶叶双向合并：本地独有的（被覆盖前残留）补回云端，避免数据丢失 */
     if(Array.isArray(m.teas)){
       const cloudTeas = m.teas;
