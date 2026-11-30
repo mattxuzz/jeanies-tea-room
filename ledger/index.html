@@ -694,6 +694,15 @@ async function afterLogin(){
   const {data}=await _SUPA.from('store').select('key,value').eq('user_id',session.user.id);
   if(data&&data.length){
     const m=Object.fromEntries(data.map(r=>[r.key,r.value]));
+    /* 拉取云端墓碑（茶室删的茶不再补回） */
+    if(Array.isArray(m.tea_deleted)){
+      try{
+        const local=JSON.parse(localStorage.getItem('tea_deleted_ids')||'[]');
+        const ids=new Set(local.map(x=>x.name||x.id));
+        m.tea_deleted.forEach(x=>{const k=x.name||x.id;if(k&&!ids.has(k)){local.push(x);ids.add(k);}});
+        localStorage.setItem('tea_deleted_ids',JSON.stringify(local.slice(-100)));
+      }catch(e){}
+    }
     /* 茶叶双向合并：云端为准 + 本地独有的补回云端（避免任一侧被覆盖丢失） */
     if(Array.isArray(m.teas)){
       const cloudTeas=m.teas.filter(t=>!isTeaDeleted(t)), localTeas=loadTeas().filter(t=>!isTeaDeleted(t));
