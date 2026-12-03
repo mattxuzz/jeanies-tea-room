@@ -190,6 +190,12 @@ button{cursor:pointer;border:none;background:none}
 .save-btns{display:flex;gap:7px}
 .badge-done{display:inline-block;background:var(--mint-l);color:var(--in);font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px}
 
+/* 云端同步加载提示条 */
+#syncLoadingBar{display:none;align-items:center;gap:9px;padding:10px 16px;margin:10px 16px 0;border-radius:14px;background:linear-gradient(135deg,#FEE8F0,#F9D5E8);border:1px solid #F4B8D2;font-size:13px;color:#C0547A;animation:syncPulse 1.6s ease-in-out infinite}
+@keyframes syncPulse{0%,100%{opacity:1}50%{opacity:.65}}
+#syncLoadingBar svg{flex:0 0 auto;animation:spin 1.2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 /* tabbar */
 .tabbar{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:0 auto;height:66px;background:#fff;
   border-top:1px solid #F5EFEC;display:flex;z-index:25;padding-top:4px;padding-bottom:8px}
@@ -412,6 +418,11 @@ button{cursor:pointer;border:none;background:none}
     <div class="mo" id="moBar"></div>
   </div>
 
+  <div id="syncLoadingBar">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>
+    正在从云端加载最新数据，请稍候再操作…
+  </div>
+
   <section class="page on" id="page-home"></section>
   <section class="page" id="page-bills"></section>
   <section class="page" id="page-report"></section>
@@ -603,7 +614,16 @@ const _SUPA = window.supabase.createClient(
 );
 let DATA=load();
 let _cloudUser=null, _syncTimer=null;
+/* 云端初始拉取完成前，禁止把本地数据推云端（防止覆盖家人的改动） */
+let _cloudReady=false, _pendingSave=false;
+function _markCloudReady(){
+  _cloudReady=true;
+  const bar=document.getElementById('syncLoadingBar');
+  if(bar)bar.style.display='none';
+  if(_pendingSave){_pendingSave=false;_syncCloud();}
+}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DATA));}catch(e){toast('保存失败，存储空间可能已满');}
+  if(!_cloudReady){_pendingSave=true;return;}
   clearTimeout(_syncTimer);_syncTimer=setTimeout(_syncCloud,600);}
 async function _syncCloud(){
   if(!_cloudUser)return false;
@@ -688,8 +708,11 @@ async function doSignup(){
 async function afterLogin(){
   document.getElementById('loginOverlay').style.display='none';
   const cs=document.getElementById('cloudStatus');if(cs)cs.textContent='已登录 · 自动同步中';
+  /* 重置 ready，拉取云端再放行本地改动 */
+  _cloudReady=false;_pendingSave=false;
+  const bar=document.getElementById('syncLoadingBar');if(bar)bar.style.display='flex';
   const {data:{session}}=await _SUPA.auth.getSession();
-  if(!session)return;
+  if(!session){_markCloudReady();return;}
   _cloudUser=session.user;
   const {data}=await _SUPA.from('store').select('key,value').eq('user_id',session.user.id);
   if(data&&data.length){
@@ -721,10 +744,14 @@ async function afterLogin(){
     }else if(localCnt>cloudCnt){
       /* 本地账本数据更多：保留本地并上传 finance（不动茶叶） */
       try{localStorage.setItem('finance_last_sync','pending');}catch(e){}
+      _markCloudReady();
       await _syncCloud();
       toast('本地账本数据已上传到云端');
+      render();
+      return;
     }
-  }else{await _syncCloud();}
+  }else{_markCloudReady();await _syncCloud();render();return;}
+  _markCloudReady();
   render();
 }
 function saveLocalOnly(){try{localStorage.setItem(KEY,JSON.stringify(DATA));}catch(e){}}
@@ -1602,7 +1629,9 @@ initWhisper();
   render();
   const {data:{session}}=await _SUPA.auth.getSession();
   if(!session){document.getElementById('loginOverlay').style.display='flex';
-    const cs=document.getElementById('cloudStatus');if(cs)cs.textContent='未登录';return;}
+    const cs=document.getElementById('cloudStatus');if(cs)cs.textContent='未登录';
+    _markCloudReady(); /* 未登录：本地模式，直接放行 */
+    return;}
   await afterLogin();
 })();
 </script>
