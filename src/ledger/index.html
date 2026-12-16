@@ -625,14 +625,40 @@ function _markCloudReady(){
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DATA));}catch(e){toast('保存失败，存储空间可能已满');}
   if(!_cloudReady){_pendingSave=true;return;}
   clearTimeout(_syncTimer);_syncTimer=setTimeout(_syncCloud,600);}
+/* 单条删除追踪：记录需要从云端删除的 key，避免重新同步时补回 */
+function _getDelKeys(){try{return JSON.parse(localStorage.getItem('finance_del_keys')||'[]');}catch(e){return[];}}
+function _clearDelKeys(){try{localStorage.removeItem('finance_del_keys');}catch(e){}}
+function _addDelKey(key){const a=_getDelKeys();if(!a.includes(key)){a.push(key);try{localStorage.setItem('finance_del_keys',JSON.stringify(a.slice(-500)));}catch(e){}}}
+/* 从 DATA 提取配置字段（不含 records/savings/stock 条目） */
+function _configObj(){return{openingBalance:DATA.openingBalance||0,incomeCats:DATA.incomeCats,expenseCats:DATA.expenseCats,savingCats:DATA.savingCats,catIcons:DATA.catIcons||{},budgets:DATA.budgets||{},stockCats:DATA.stockCats||[],settings:DATA.settings||{}};}
+/* 从 store 行重组 DATA（新格式：每条 record/saving/stock 独立一行） */
+function _dataFromRows(rows){
+  const d=defaultData();
+  for(const r of rows){
+    if(r.key==='fcfg')Object.assign(d,r.value);
+    else if(r.key.startsWith('rec_'))d.records.push(r.value);
+    else if(r.key.startsWith('sav_'))d.savings.push(r.value);
+    else if(r.key.startsWith('stk_'))d.stock.push(r.value);
+  }
+  return d;
+}
 async function _syncCloud(){
   if(!_cloudUser)return false;
   try{
-    /* 账本只负责 finance；茶叶由 pushTeasToCloud 读-改-写，避免覆盖茶室数据 */
-    const {error}=await _SUPA.from('store').upsert([
-      {user_id:_cloudUser.id,key:'finance',value:DATA}
-    ],{onConflict:'user_id,key'});
+    const uid=_cloudUser.id;
+    /* 每条记录独立 upsert，不再整体覆盖，彻底消除并发写冲突 */
+    const rows=[{user_id:uid,key:'fcfg',value:_configObj()}];
+    for(const r of DATA.records||[])rows.push({user_id:uid,key:'rec_'+r.id,value:r});
+    for(const s of DATA.savings||[])rows.push({user_id:uid,key:'sav_'+s.id,value:s});
+    for(const t of DATA.stock||[])rows.push({user_id:uid,key:'stk_'+t.id,value:t});
+    const {error}=await _SUPA.from('store').upsert(rows,{onConflict:'user_id,key'});
     if(error){console.warn('云同步失败',error);toast('云同步失败：'+(error.message||'未知错误'));return false;}
+    /* 删除已在本地移除的条目 */
+    const delKeys=_getDelKeys();
+    if(delKeys.length){
+      for(const k of delKeys)await _SUPA.from('store').delete().eq('user_id',uid).eq('key',k);
+      _clearDelKeys();
+    }
     _markCloudSync();
     return true;
   }catch(e){console.warn('云同步异常',e);toast('云同步异常，请检查网络');return false;}
@@ -738,17 +764,27 @@ async function afterLogin(){
       const localTeas=loadTeas().filter(t=>!isTeaDeleted(t));
       if(localTeas.length)pushTeasToCloud(localTeas);
     }
-    const localCnt=(DATA.records||[]).length, cloudCnt=m.finance?(m.finance.records||[]).length:0;
-    if(m.finance && cloudCnt>=localCnt){
+    /* 新格式（每条记录独立 key）：按 id 合并，云端为主，本地期间新增的补回 */
+    const newFmtRows=data.filter(r=>r.key==='fcfg'||r.key.startsWith('rec_')||r.key.startsWith('sav_')||r.key.startsWith('stk_'));
+    if(newFmtRows.length){
+      const cloudData=_dataFromRows(newFmtRows);
+      const delKeys=_getDelKeys();
+      /* 过滤掉本地已删除的条目 */
+      cloudData.records=cloudData.records.filter(r=>!delKeys.includes('rec_'+r.id));
+      cloudData.savings=cloudData.savings.filter(s=>!delKeys.includes('sav_'+s.id));
+      cloudData.stock=cloudData.stock.filter(t=>!delKeys.includes('stk_'+t.id));
+      /* 本地新增（尚未推到云端的）补回 */
+      const cri=new Set(cloudData.records.map(r=>r.id));
+      const csi=new Set(cloudData.savings.map(s=>s.id));
+      const cti=new Set(cloudData.stock.map(t=>t.id));
+      (DATA.records||[]).forEach(r=>{if(!cri.has(r.id)&&!delKeys.includes('rec_'+r.id))cloudData.records.push(r);});
+      (DATA.savings||[]).forEach(s=>{if(!csi.has(s.id)&&!delKeys.includes('sav_'+s.id))cloudData.savings.push(s);});
+      (DATA.stock||[]).forEach(t=>{if(!cti.has(t.id)&&!delKeys.includes('stk_'+t.id))cloudData.stock.push(t);});
+      DATA=cloudData;saveLocalOnly();
+    }else if(m.finance){
+      /* 旧格式迁移：加载后由 _syncCloud() 写成新格式，同时清理旧 key */
       DATA=Object.assign(defaultData(),m.finance);saveLocalOnly();
-    }else if(localCnt>cloudCnt){
-      /* 本地账本数据更多：保留本地并上传 finance（不动茶叶） */
-      try{localStorage.setItem('finance_last_sync','pending');}catch(e){}
-      _markCloudReady();
-      await _syncCloud();
-      toast('本地账本数据已上传到云端');
-      render();
-      return;
+      _SUPA.from('store').delete().eq('user_id',_cloudUser.id).eq('key','finance').catch(()=>{});
     }
   }else{_markCloudReady();await _syncCloud();render();return;}
   _markCloudReady();
@@ -1054,6 +1090,7 @@ function saveStock(){
   else toast('存好啦');}
 function delStock(){
   if(!ui.stockEdit)return;
+  _addDelKey('stk_'+ui.stockEdit);
   DATA.stock=(DATA.stock||[]).filter(x=>x.id!==ui.stockEdit);
   save();closeM('m-stock');render();toast('已删除');}
 
@@ -1371,7 +1408,7 @@ function saveRecord(){
   closeM('m-add');ui.homeYM=ymOf(rec);ui.billYM=ymOf(rec);render();toast(ui.editId?'改好啦':'记下啦');
   if(teaName)askGoTeaRoom(teaName,teaGrams);
 }
-function delRecord(){if(!ui.editId)return;DATA.records=DATA.records.filter(x=>x.id!==ui.editId);save();closeM('m-add');render();toast('已删除');}
+function delRecord(){if(!ui.editId)return;_addDelKey('rec_'+ui.editId);DATA.records=DATA.records.filter(x=>x.id!==ui.editId);save();closeM('m-add');render();toast('已删除');}
 
 /* ============ 分类管理 ============ */
 function openCats(){renderCats();openM('m-cats');}
@@ -1501,7 +1538,7 @@ function saveProject(){
   if(ui.saveEdit){const i=DATA.savings.findIndex(x=>x.id===ui.saveEdit);DATA.savings[i]=p;}else DATA.savings.push(p);
   save();closeM('m-save');render();toast('目标定好啦');
 }
-function delProject(){if(!ui.saveEdit)return;DATA.savings=DATA.savings.filter(x=>x.id!==ui.saveEdit);save();closeM('m-save');render();toast('已删除');}
+function delProject(){if(!ui.saveEdit)return;_addDelKey('sav_'+ui.saveEdit);DATA.savings=DATA.savings.filter(x=>x.id!==ui.saveEdit);save();closeM('m-save');render();toast('已删除');}
 function deposit(id){
   const p=DATA.savings.find(x=>x.id===id);
   const v=prompt('这次往「'+p.name+'」存多少？','');
@@ -1511,7 +1548,7 @@ function deposit(id){
 function execProject(id){
   const p=DATA.savings.find(x=>x.id===id);
   if(!confirm('确定「'+p.name+'」已经攒够并执行了吗？执行后会从列表移除。'))return;
-  DATA.savings=DATA.savings.filter(x=>x.id!==id);save();render();toast('达成目标，恭喜');
+  _addDelKey('sav_'+id);DATA.savings=DATA.savings.filter(x=>x.id!==id);save();render();toast('达成目标，恭喜');
 }
 
 /* ============ 设置/备份 ============ */
