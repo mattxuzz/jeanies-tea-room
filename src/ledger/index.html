@@ -784,7 +784,7 @@ async function afterLogin(){
     }else if(m.finance){
       /* 旧格式迁移：加载后由 _syncCloud() 写成新格式，同时清理旧 key */
       DATA=Object.assign(defaultData(),m.finance);saveLocalOnly();
-      _SUPA.from('store').delete().eq('user_id',_cloudUser.id).eq('key','finance').catch(()=>{});
+      (async()=>{try{await _SUPA.from('store').delete().eq('user_id',_cloudUser.id).eq('key','finance');}catch(e){}})();
     }
   }else{_markCloudReady();await _syncCloud();render();return;}
   _markCloudReady();
