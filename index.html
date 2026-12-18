@@ -80,6 +80,11 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .stat .l{font-size:11px;color:var(--sub);margin-top:1px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag.done{background:var(--chip);color:var(--sub);opacity:.85}
+  .fin-tab{border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:20px;padding:8px 14px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .fin-tab.on{background:var(--tea);color:#fff;border-color:var(--tea)}
+  .fin-n{background:rgba(255,255,255,.3);border-radius:10px;padding:1px 6px;font-size:11px}
+  .fin-tab:not(.on) .fin-n{background:var(--chip)}
   .classtabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
   .classtabs button{background:var(--chip);border:1px solid var(--line);color:var(--sub);
     padding:7px 16px;border-radius:20px;font-size:14px;cursor:pointer;transition:.15s}
@@ -2112,7 +2117,7 @@ function pick(season,time,scene,classPref){
 }
 
 /* ============ 渲染 ============ */
-let view='stock', activeClass='', activeSub='', searchQ='', pickMode='chat';
+let view='stock', activeClass='', activeSub='', searchQ='', pickMode='chat', showFinished=false;
 let onlyFav=false;               // 只看加心的茶（收藏视图）
 let sortBy='default';            // 排序：default / weightRem / priceDesc / priceAsc / weightAsc
 let calY=new Date().getFullYear(), calM=new Date().getMonth()+1;  // 喝茶日历当前年月
@@ -2319,10 +2324,17 @@ function viewStock(){
   </div>
   <div id="stockList">${stockListHTML()}</div>`;
 }
+/* 喝完的茶：rem<=0 的茶单独成区，不在常规茶叶列表展示 */
+function finishedTeas(){ return teas.filter(t=>rem(t)<=0); }
+function toggleFinished(){ showFinished=!showFinished; activeClass=''; activeSub=''; render(); }
+function finishedTabHTML(){
+  const n=finishedTeas().length;
+  return `<button class="fin-tab ${showFinished?'on':''}" onclick="toggleFinished()">喝完的茶 ${n?`<span class="fin-n">${n}</span>`:''}</button>`;
+}
 function stockListHTML(){
   /* —— 加心视图：只看加心的茶（跨大类） —— */
   if(onlyFav){
-    let list = teas.filter(t=>t.fav)
+    let list = teas.filter(t=>t.fav && (showFinished ? rem(t)<=0 : rem(t)>0))
       .filter(t=>!searchQ || (t.name+t.variety+t.sub+t.class).includes(searchQ));
     list = sortTeas(list);
     const body = list.length? `<div class="grid">${list.map(teaCard).join('')}</div>` : `<div class="empty">还没有加心的茶，在茶卡上点 ❤ 收藏吧。</div>`;
@@ -2330,11 +2342,12 @@ function stockListHTML(){
     <div class="filterrow">${sortSelect()}</div>${body}`;
   }
   /* —— 常规分类视图：先选大类，再选小类；小类默认折叠，选中后可再次点击取消 —— */
-  const classtabsHTML = `<div class="classtabs">${MAJOR.map(c=>`<button class="${c===activeClass?'on':''}" onclick="toggleClass('${c}')">${c}</button>`).join('')}<span class="ctsep"></span><button class="other ${'其他'===activeClass?'on':''}" onclick="toggleClass('其他')">其他</button>
+  const classtabsHTML = `<div class="classtabs">${MAJOR.map(c=>`<button class="${(!showFinished&&c===activeClass)?'on':''}" onclick="toggleClass('${c}')">${c}</button>`).join('')}<span class="ctsep"></span><button class="other ${(!showFinished&&'其他'===activeClass)?'on':''}" onclick="toggleClass('其他')">其他</button>
+    <span class="ctsep"></span>${finishedTabHTML()}
     <span class="ctools">${sortSelect()}</span>
   </div>`;
-  /* 未选大类：默认展示全部茶叶（不显示小类，选中大类后才展开小类） */
-  const pool = activeClass ? teas.filter(t=>t.class===activeClass) : teas;
+  /* 未选大类：默认展示全部茶叶；喝完的茶单独成区，不在常规列表 */
+  const pool = showFinished ? finishedTeas() : (activeClass ? teas.filter(t=>t.class===activeClass && rem(t)>0) : teas.filter(t=>rem(t)>0));
   const subs = activeClass ? Array.from(new Set(pool.map(t=>t.sub).filter(Boolean))) : [];
 
   let list = pool
@@ -2343,7 +2356,7 @@ function stockListHTML(){
   list = sortTeas(list);
 
   const body = list.length? `<div class="grid">${list.map(teaCard).join('')}</div>`
-    : `<div class="empty">该分类下暂无茶叶</div>`;
+    : `<div class="empty">${showFinished?'还没有喝完的茶':'该分类下暂无茶叶'}</div>`;
   const subtabsHTML = subs.length? `<div class="subtabs">${subs.map(s=>`<button class="${s===activeSub?'on':''}" onclick="toggleSub('${s}')">${s}</button>`).join('')}</div>` : '';
 
   return classtabsHTML + subtabsHTML + body;
@@ -2358,6 +2371,7 @@ function teaCard(t){
   const varTag=t.variety?`<span class="tag var">${t.variety}</span>`:'';
   const brandTag=t.brand?`<span class="tag brand">${t.brand}</span>`:'';
   const sampleTag=isSample(t)?`<span class="tag sample">茶样</span>`:'';
+  const doneTag=r<=0?`<span class="tag done">已喝完</span>`:'';
   const spendTag=t.noSpend?`<span class="tag" title="这款茶的购买金额不计入「月度购买花费」" style="opacity:.7">不计花费</span>`:'';
   /* 年份 / 工艺 / 库存 / 已喝 / 单价 合并为一行中性信息，省掉单独一行 */
   const info=[];
@@ -2378,7 +2392,7 @@ function teaCard(t){
         <button class="iconbtn fav ${t.fav?'faved':''}" title="${t.fav?'取消收藏':'加心'}" onclick="toggleFavTea('${t.id}')">${heartIcon(t.fav)}</button>
       </div>
     </div>
-    <div class="tags">${clsTag}${subTag}${varTag}${brandTag}${sampleTag}${spendTag}</div>
+    <div class="tags">${clsTag}${subTag}${varTag}${brandTag}${sampleTag}${doneTag}${spendTag}</div>
     ${infoLine}
     <div class="bar ${low?'low':''}"><i style="width:${pct}%"></i></div>
   </div>`;
@@ -2845,7 +2859,7 @@ function toggleFavTea(id){
   }
   render();
 }
-function toggleFav(){ onlyFav=!onlyFav; render(); }
+function toggleFav(){ onlyFav=!onlyFav; showFinished=false; render(); }
 
 /* ============ 弹窗：茶具 ============ */
 function wareForm(w,isNew){
@@ -3160,7 +3174,7 @@ function bindView(){
     }
   }
 }
-function toggleClass(c){ activeClass = (activeClass===c)?'':c; activeSub=''; view='stock'; render();
+function toggleClass(c){ showFinished=false; activeClass = (activeClass===c)?'':c; activeSub=''; view='stock'; render();
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==='stock')); }
 function toggleSub(s){ activeSub = (activeSub===s)?'':s; refreshStockList(); }
 
