@@ -516,6 +516,14 @@
 .nc-list{max-height:52vh;overflow:auto;margin-top:12px}
 .nc-item{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;background:#FAF5F1;margin-bottom:8px;font-size:14px;font-weight:600;cursor:pointer}
 .nc-item span{font-size:12px;color:#C8873C;font-weight:700}
+  /* 品鉴列表卡片：去掉底色，仅保留底部细线分隔 */
+  .tcard{background:transparent !important;box-shadow:none !important;
+    border:none !important;border-bottom:1px solid var(--line) !important;border-radius:0 !important;
+    padding:10px 2px !important}
+  /* 品鉴条数统计条：三字段高度调小 */
+  .bigstat .bs{padding:6px 12px !important}
+  .bigstat .bs .n{font-size:16px !important}
+  .bigstat .bs .l{font-size:11px !important}
 </style>
 <meta name="theme-color" content="#7A5230">
 <meta name="apple-mobile-web-app-capable" content="yes">
