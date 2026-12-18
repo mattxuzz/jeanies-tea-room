@@ -81,6 +81,8 @@
   .stat .l{font-size:11px;color:var(--sub);margin-top:1px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tag.done{background:var(--chip);color:var(--sub);opacity:.85}
+  .tfilter-chip{display:inline-flex;align-items:center;gap:8px;background:var(--chip);color:var(--sub);border-radius:20px;padding:6px 12px;font-size:12px;margin:0 0 8px}
+  .tfilter-chip button{border:none;background:transparent;color:var(--sub);font-size:16px;cursor:pointer;line-height:1}
   .fin-tab{border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:20px;padding:8px 14px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   .fin-tab.on{background:var(--tea);color:#fff;border-color:var(--tea)}
   .fin-n{background:rgba(255,255,255,.3);border-radius:10px;padding:1px 6px;font-size:11px}
@@ -2124,7 +2126,8 @@ let calY=new Date().getFullYear(), calM=new Date().getMonth()+1;  // 喝茶日�
 const SAMPLE_G=20;               // 茶样阈值：净重 ≤ 20g 视为茶样（一般岩茶一泡 8.3g，两泡 16.6g）
 function isSample(t){ return (t.weight||0)>0 && (t.weight||0)<=SAMPLE_G; }
 function favCount(){ return teas.filter(t=>t.fav).length; }
-let tastingFilter='';              // 品鉴记录按茶筛选（teaId 或 ''）
+let tastingFilter='';              // 品鉴记录按感觉评价筛选（mood 或 ''）
+let tastingTeaId='';               // 从茶卡跳转：按茶筛选（teaId 或 ''）
 let tastingQ='';                   // 品鉴记录搜索关键词（茶名/品种/品牌/备注）
 
 /* —— 待完善提示：来自家庭小账本同步的茶叶 —— */
@@ -2557,8 +2560,18 @@ function sendChat(){
 }
 function topRated(){
   if(!records || !records.length) return [];
-  const m={}; records.forEach(r=>{ const w=MOOD_WEIGHT[r.mood]||0; if(w) m[r.teaName]=(m[r.teaName]||0)+w; });
-  return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,3).map(x=>x[0]);
+  /* 最常偏爱：评为「超赞 😍」次数最多的茶；次数相同取最近一次评价的日期 */
+  const m={};
+  records.forEach(r=>{
+    if(r.mood!=='😍') return;
+    const name=r.teaName; if(!name) return;
+    if(!m[name]) m[name]={n:0,last:''};
+    m[name].n++;
+    if((r.date||'')>m[name].last) m[name].last=r.date||'';
+  });
+  return Object.entries(m)
+    .sort((a,b)=> b[1].n-a[1].n || (b[1].last||'').localeCompare(a[1].last||''))
+    .slice(0,3).map(x=>x[0]);
 }
 function brewReason(t,c){
   const cls=t.class;
@@ -2949,15 +2962,20 @@ function viewTasting(){
     <div class="bs"><div class="n">${teas.length}</div><div class="l">茶款</div></div>
     <div class="bs"><div class="n">${fav.length?fav[0]:'—'}</div><div class="l">最常偏爱</div></div>
   </div>`;
-  const teaOpts = teas.map(t=>`<option value="${t.id}" ${tastingFilter===t.id?'selected':''}>${t.name}</option>`).join('');
+  /* 感觉评价筛选：全部 + 5 档评价 */
+  const moodOpts = [['','全部评价'],...MOODS.map(e=>[e,(MOOD_TXT[e]||e)])]
+    .map(([v,l])=>`<option value="${v}" ${tastingFilter===v?'selected':''}>${v?v+' ':''}${l}</option>`).join('');
+  const teaName = (teas.find(t=>t.id===tastingTeaId)||{}).name
+    || ((records.find(r=>r.teaId===tastingTeaId)||{}).teaName) || '这款茶';
+  const teaChip = tastingTeaId ? `<div class="tfilter-chip">只看「${escHtml(teaName)}」<button onclick="tastingTeaId='';render()" title="清除">×</button></div>` : '';
   const head=`<div class="toolbar">
       <input id="tastingSearch" type="search" placeholder="搜索茶名 / 品种 / 品牌 / 备注…" value="${tastingQ}" oninput="onTastingSearch(this)" aria-label="搜索品鉴记录">
     </div>
     <div class="toolbar" style="margin-top:-2px">
       <button class="btn" onclick="openTaste(null)">记录品鉴</button>
-      <span class="icsel" style="margin-left:auto">${ICON_FILTER}<select onchange="tastingFilter=this.value;render()" aria-label="按茶筛选"><option value="">全部茶</option>${teaOpts}</select></span>
+      <span class="icsel" style="margin-left:auto">${ICON_FILTER}<select onchange="tastingFilter=this.value;render()" aria-label="按感觉评价筛选">${moodOpts}</select></span>
     </div>`;
-  return big+head+`<div id="tastingList">${tastingListHTML()}</div>`;
+  return big+head+teaChip+`<div id="tastingList">${tastingListHTML()}</div>`;
 }
 /* 一条记录是否命中搜索词：茶名优先，同时覆盖该茶的品种/品牌/小类与品鉴文字 */
 function tastingMatch(r,q){
@@ -2970,10 +2988,11 @@ function tastingMatch(r,q){
 function tastingListHTML(){
   const q=(tastingQ||'').trim().toLowerCase();
   let list=[...records].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  if(tastingFilter) list=list.filter(r=>r.teaId===tastingFilter);
+  if(tastingFilter) list=list.filter(r=>r.mood===tastingFilter);
+  if(tastingTeaId)  list=list.filter(r=>r.teaId===tastingTeaId);
   if(q) list=list.filter(r=>tastingMatch(r,q));
   if(!list.length){
-    const tip=(tastingFilter||q)?'没有匹配的品鉴记录，换个关键词试试。':'还没有品鉴记录，点上方「记录品鉴」开始吧。';
+    const tip=(tastingFilter||tastingTeaId||q)?'没有匹配的品鉴记录，换个筛选或关键词试试。':'还没有品鉴记录，点上方「记录品鉴」开始吧。';
     return `<div class="empty">${tip}</div>`;
   }
   return `<div class="tlist">${list.map(tasteCard).join('')}</div>`;
@@ -2981,7 +3000,7 @@ function tastingListHTML(){
 /* 搜索只刷新列表区域，不重建输入框本身（避免中文输入法被打断、连续删除失效） */
 function onTastingSearch(el){ tastingQ=el.value; refreshTastingList(); }
 function refreshTastingList(){ const z=document.getElementById('tastingList'); if(z) z.innerHTML=tastingListHTML(); }
-function viewTastingByTea(id){ tastingFilter=id; view='tasting'; document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==='tasting')); render(); }
+function viewTastingByTea(id){ tastingTeaId=id; tastingFilter=''; view='tasting'; document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==='tasting')); render(); }
 function tasteCard(r){
   const mood=r.mood?`<span class="tmood" title="${MOOD_TXT[r.mood]||''}">${r.mood}</span>`:'';
   /* 香气 / 滋味 / 体感 / 备注 合成一行文案，不再逐行堆叠 */
