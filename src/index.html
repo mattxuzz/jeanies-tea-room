@@ -80,6 +80,11 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .stat .l{font-size:11px;color:var(--sub);margin-top:1px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag.done{background:var(--chip);color:var(--sub);opacity:.85}
+  .fin-tab{border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:20px;padding:8px 14px;cursor:pointer;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .fin-tab.on{background:var(--tea);color:#fff;border-color:var(--tea)}
+  .fin-n{background:rgba(255,255,255,.3);border-radius:10px;padding:1px 6px;font-size:11px}
+  .fin-tab:not(.on) .fin-n{background:var(--chip)}
   .classtabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
   .classtabs button{background:var(--chip);border:1px solid var(--line);color:var(--sub);
     padding:7px 16px;border-radius:20px;font-size:14px;cursor:pointer;transition:.15s}
@@ -487,11 +492,6 @@
       .classtabs button:active,.subtabs button:active{transform:scale(.94);transition:transform .1s}
     .x{font-size:24px;padding:4px 8px;margin:-4px -4px 0 0}
   }
-/* 云端同步加载提示条 */
-.sync-loading-bar{max-width:640px;margin:12px auto 0;padding:10px 16px;background:linear-gradient(135deg,#EAF2FF,#DDE9FB);border:1px solid #B8D0F5;border-radius:12px;display:flex;align-items:center;gap:10px;font-size:13px;color:#3A5F9A;animation:syncPulse 1.6s ease-in-out infinite}
-@keyframes syncPulse{0%,100%{opacity:1}50%{opacity:.65}}
-.sync-loading-bar svg{flex:0 0 auto;animation:spin 1.2s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
 /* 待完善提示条（来自家庭小账本同步的茶） */
 .need-complete-bar{max-width:640px;margin:12px auto 0;padding:12px 16px;background:linear-gradient(135deg,#FFF3E8,#FFE9D6);border:1px solid #F5DCB8;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;color:#9A6B32}
 .need-complete-bar button{border:none;border-radius:9px;padding:7px 14px;background:#C8873C;color:#fff;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
@@ -524,11 +524,6 @@
   <button data-v="calendar" class="navicon" title="喝茶日记"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg></button>
   <button class="navicon nav-ledger" onclick="goLedger()" title="去小账本" aria-label="去小账本"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M7 8h7M7 12h7M7 16h4"/><path d="m17 9 3 3-3 3"/></svg></button>
 </nav>
-
-<div id="syncLoadingBar" style="display:none" class="sync-loading-bar">
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>
-  正在从云端加载最新数据，请稍候再操作…
-</div>
 
 <div id="needCompleteBar" class="need-complete-bar" style="display:none">
   <span id="ncText"></span>
@@ -576,9 +571,6 @@ const _SUPA = window.supabase.createClient(
   'https://wrcxyprfgsowvmxomrju.supabase.co',
   'sb_publishable_KO-nXbLuNiphNyU5pvm4aw_quJkMdNN'
 );
-/* 云端初始拉取完成前，禁止把本地数据推云端（防止覆盖家人的改动） */
-let _cloudReady = false;
-let _pendingSave = false;
 /* ============ 数据 ============ */
 const SEED = {
  "teas": [
@@ -1802,7 +1794,6 @@ function save(){
     localStorage.setItem(STORE_W,JSON.stringify(wares));
     localStorage.setItem(STORE_R,JSON.stringify(records));
   } catch(e){ /* 浏览器禁用 localStorage（如部分 file:// 环境）时，仅保留在内存中，请用「导出备份」留存 */ }
-  if(!_cloudReady){ _pendingSave = true; return; }
   _syncCloud();
 }
 async function _syncCloud(){
@@ -1834,13 +1825,6 @@ async function _syncCloud(){
       { user_id:session.user.id, key:'tea_deleted', value:delArr },
     ], { onConflict:'user_id,key' });
   }catch(e){}
-}
-/* 云端拉取完成后调用：标记 ready，补推本地期间发生的改动 */
-function _markCloudReady(){
-  _cloudReady = true;
-  const bar = document.getElementById('syncLoadingBar');
-  if(bar) bar.style.display = 'none';
-  if(_pendingSave){ _pendingSave = false; _syncCloud(); }
 }
 
 let teas, wares, records;
@@ -2133,7 +2117,7 @@ function pick(season,time,scene,classPref){
 }
 
 /* ============ 渲染 ============ */
-let view='stock', activeClass='', activeSub='', searchQ='', pickMode='chat';
+let view='stock', activeClass='', activeSub='', searchQ='', pickMode='chat', showFinished=false;
 let onlyFav=false;               // 只看加心的茶（收藏视图）
 let sortBy='default';            // 排序：default / weightRem / priceDesc / priceAsc / weightAsc
 let calY=new Date().getFullYear(), calM=new Date().getMonth()+1;  // 喝茶日历当前年月
@@ -2340,10 +2324,17 @@ function viewStock(){
   </div>
   <div id="stockList">${stockListHTML()}</div>`;
 }
+/* 喝完的茶：rem<=0 的茶单独成区，不在常规茶叶列表展示 */
+function finishedTeas(){ return teas.filter(t=>rem(t)<=0); }
+function toggleFinished(){ showFinished=!showFinished; activeClass=''; activeSub=''; render(); }
+function finishedTabHTML(){
+  const n=finishedTeas().length;
+  return `<button class="fin-tab ${showFinished?'on':''}" onclick="toggleFinished()">喝完的茶 ${n?`<span class="fin-n">${n}</span>`:''}</button>`;
+}
 function stockListHTML(){
   /* —— 加心视图：只看加心的茶（跨大类） —— */
   if(onlyFav){
-    let list = teas.filter(t=>t.fav)
+    let list = teas.filter(t=>t.fav && (showFinished ? rem(t)<=0 : rem(t)>0))
       .filter(t=>!searchQ || (t.name+t.variety+t.sub+t.class).includes(searchQ));
     list = sortTeas(list);
     const body = list.length? `<div class="grid">${list.map(teaCard).join('')}</div>` : `<div class="empty">还没有加心的茶，在茶卡上点 ❤ 收藏吧。</div>`;
@@ -2351,11 +2342,12 @@ function stockListHTML(){
     <div class="filterrow">${sortSelect()}</div>${body}`;
   }
   /* —— 常规分类视图：先选大类，再选小类；小类默认折叠，选中后可再次点击取消 —— */
-  const classtabsHTML = `<div class="classtabs">${MAJOR.map(c=>`<button class="${c===activeClass?'on':''}" onclick="toggleClass('${c}')">${c}</button>`).join('')}<span class="ctsep"></span><button class="other ${'其他'===activeClass?'on':''}" onclick="toggleClass('其他')">其他</button>
+  const classtabsHTML = `<div class="classtabs">${MAJOR.map(c=>`<button class="${(!showFinished&&c===activeClass)?'on':''}" onclick="toggleClass('${c}')">${c}</button>`).join('')}<span class="ctsep"></span><button class="other ${(!showFinished&&'其他'===activeClass)?'on':''}" onclick="toggleClass('其他')">其他</button>
+    <span class="ctsep"></span>${finishedTabHTML()}
     <span class="ctools">${sortSelect()}</span>
   </div>`;
-  /* 未选大类：默认展示全部茶叶（不显示小类，选中大类后才展开小类） */
-  const pool = activeClass ? teas.filter(t=>t.class===activeClass) : teas;
+  /* 未选大类：默认展示全部茶叶；喝完的茶单独成区，不在常规列表 */
+  const pool = showFinished ? finishedTeas() : (activeClass ? teas.filter(t=>t.class===activeClass && rem(t)>0) : teas.filter(t=>rem(t)>0));
   const subs = activeClass ? Array.from(new Set(pool.map(t=>t.sub).filter(Boolean))) : [];
 
   let list = pool
@@ -2364,7 +2356,7 @@ function stockListHTML(){
   list = sortTeas(list);
 
   const body = list.length? `<div class="grid">${list.map(teaCard).join('')}</div>`
-    : `<div class="empty">该分类下暂无茶叶</div>`;
+    : `<div class="empty">${showFinished?'还没有喝完的茶':'该分类下暂无茶叶'}</div>`;
   const subtabsHTML = subs.length? `<div class="subtabs">${subs.map(s=>`<button class="${s===activeSub?'on':''}" onclick="toggleSub('${s}')">${s}</button>`).join('')}</div>` : '';
 
   return classtabsHTML + subtabsHTML + body;
@@ -2379,6 +2371,7 @@ function teaCard(t){
   const varTag=t.variety?`<span class="tag var">${t.variety}</span>`:'';
   const brandTag=t.brand?`<span class="tag brand">${t.brand}</span>`:'';
   const sampleTag=isSample(t)?`<span class="tag sample">茶样</span>`:'';
+  const doneTag=r<=0?`<span class="tag done">已喝完</span>`:'';
   const spendTag=t.noSpend?`<span class="tag" title="这款茶的购买金额不计入「月度购买花费」" style="opacity:.7">不计花费</span>`:'';
   /* 年份 / 工艺 / 库存 / 已喝 / 单价 合并为一行中性信息，省掉单独一行 */
   const info=[];
@@ -2399,7 +2392,7 @@ function teaCard(t){
         <button class="iconbtn fav ${t.fav?'faved':''}" title="${t.fav?'取消收藏':'加心'}" onclick="toggleFavTea('${t.id}')">${heartIcon(t.fav)}</button>
       </div>
     </div>
-    <div class="tags">${clsTag}${subTag}${varTag}${brandTag}${sampleTag}${spendTag}</div>
+    <div class="tags">${clsTag}${subTag}${varTag}${brandTag}${sampleTag}${doneTag}${spendTag}</div>
     ${infoLine}
     <div class="bar ${low?'low':''}"><i style="width:${pct}%"></i></div>
   </div>`;
@@ -2866,7 +2859,7 @@ function toggleFavTea(id){
   }
   render();
 }
-function toggleFav(){ onlyFav=!onlyFav; render(); }
+function toggleFav(){ onlyFav=!onlyFav; showFinished=false; render(); }
 
 /* ============ 弹窗：茶具 ============ */
 function wareForm(w,isNew){
@@ -3181,7 +3174,7 @@ function bindView(){
     }
   }
 }
-function toggleClass(c){ activeClass = (activeClass===c)?'':c; activeSub=''; view='stock'; render();
+function toggleClass(c){ showFinished=false; activeClass = (activeClass===c)?'':c; activeSub=''; view='stock'; render();
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==='stock')); }
 function toggleSub(s){ activeSub = (activeSub===s)?'':s; refreshStockList(); }
 
@@ -3461,18 +3454,13 @@ const _hadUrlData = /[?&]d=/.test(location.search||'');
   /* 先用 localStorage 立即渲染，不等云端，消除白屏延迟 */
   render();
 
-  if(_hadUrlData){ _markCloudReady(); return; } /* URL 参数已处理，可立即允许推云端 */
+  if(_hadUrlData) return; /* URL 参数已处理，云端会异步更新 */
 
   const { data:{ session } } = await _SUPA.auth.getSession();
   if(!session){
     document.getElementById('loginOverlay').style.display='flex';
-    _markCloudReady(); /* 未登录：本地模式，直接放行 */
     return;
   }
-  /* 显示同步提示条，阻止用户操作期间的编辑推云端 */
-  const syncBar = document.getElementById('syncLoadingBar');
-  if(syncBar) syncBar.style.display = 'flex';
-
   const { data } = await _SUPA.from('store').select('key,value').eq('user_id',session.user.id);
   if(data?.length){
     const m = Object.fromEntries(data.map(r=>[r.key,r.value]));
@@ -3485,7 +3473,7 @@ const _hadUrlData = /[?&]d=/.test(location.search||'');
         localStorage.setItem(DEL_TEAS_KEY,JSON.stringify(local.slice(-100)));
       }catch(e){}
     }
-    /* 茶叶双向合并：云端为主，本地独有的补回 */
+    /* 茶叶双向合并：本地独有的（被覆盖前残留）补回云端，避免数据丢失 */
     if(Array.isArray(m.teas)){
       const cloudTeas = m.teas;
       const localTeas = (teas||[]).slice();
@@ -3493,28 +3481,19 @@ const _hadUrlData = /[?&]d=/.test(location.search||'');
       const names = new Set(merged.map(t=>(t.name||'').trim()));
       localTeas.forEach(t=>{ const k=(t.name||'').trim(); if(k&&!names.has(k)&&!isTeaDeleted(t)){merged.push(t);names.add(k);} });
       teas = merged;
+      if(merged.length!==cloudTeas.length){ _syncCloud(); /* 有补回 → 推回云端 */ }
     }
-    /* 茶具：云端为主，本地新增（云端没有的 id）补回 */
-    if(Array.isArray(m.wares)){
-      const cloudIds = new Set(m.wares.map(w=>w.id));
-      const localOnly = (wares||[]).filter(w=>w.id && !cloudIds.has(w.id));
-      wares = [...m.wares, ...localOnly];
-    }
-    /* 品鉴记录：云端为主，本地新增记录（云端没有的 id）补回 */
-    if(Array.isArray(m.records)){
-      const cloudIds = new Set(m.records.map(r=>r.id));
-      const localOnly = (records||[]).filter(r=>r.id && !cloudIds.has(r.id));
-      records = [...m.records, ...localOnly];
-    }
+    if(Array.isArray(m.wares))   wares   = m.wares;
+    if(Array.isArray(m.records)) records = m.records;
     try{
       localStorage.setItem(STORE_T,JSON.stringify(teas));
       localStorage.setItem(STORE_W,JSON.stringify(wares));
       localStorage.setItem(STORE_R,JSON.stringify(records));
     }catch(e){}
     render(); /* 云端数据到了，静默刷新 */
+  } else {
+    _syncCloud(); /* 首次登录：把本机现有数据上传到云端 */
   }
-  _markCloudReady(); /* 无论云端有无数据，拉取完成后放行推送 */
-  if(!data?.length){ _syncCloud(); /* 首次登录：把本机现有数据上传到云端 */ }
 })();
 
 async function doLogin(){
@@ -3533,10 +3512,6 @@ async function doLogin(){
   }
   document.getElementById('loginOverlay').style.display='none';
   render(); /* 登录后立即渲染本机数据 */
-  /* 重置 ready 状态，拉取云端再放行 */
-  _cloudReady = false; _pendingSave = false;
-  const syncBar = document.getElementById('syncLoadingBar');
-  if(syncBar) syncBar.style.display = 'flex';
   const { data:{ session } } = await _SUPA.auth.getSession();
   const { data } = await _SUPA.from('store').select('key,value').eq('user_id',session.user.id);
   if(data?.length){
@@ -3550,9 +3525,9 @@ async function doLogin(){
       localStorage.setItem(STORE_R,JSON.stringify(records));
     }catch(e){}
     render(); /* 云端数据到了，静默刷新 */
+  } else {
+    await _syncCloud(); /* 首次登录：上传本机现有数据 */
   }
-  _markCloudReady();
-  if(!data?.length){ await _syncCloud(); /* 首次登录：上传本机现有数据 */ }
 }
 
 async function doSignup(){
